@@ -1,4 +1,4 @@
-from flask import Flask, request, jsonify
+from flask import Flask, request, jsonify, make_response
 from flask_cors import CORS
 import threading
 import functools
@@ -8,6 +8,7 @@ import time
 import pyautogui
 from src.service.window_service import WindowService
 from src.service.proxy_service import ProxyService
+from src.service.gui_request_tickets import GuiRequestTickets, OPERATIONS, PROTOCOL
 
 class FlaskApp:
     def __init__(self, host='0.0.0.0', port=5000, controller=None):
@@ -31,6 +32,7 @@ class FlaskApp:
         # 注意: 本次只覆盖HTTP接口,Tkinter界面和window_monitor后台线程暂未纳入同一把锁。
         self.gui_lock = threading.Lock()
         self.gui_lock_owner = None
+        self.gui_request_tickets = GuiRequestTickets()
         # 抢锁超时(秒): 需大于单次GUI操作的最长耗时(如OCR/下单),抢不到返回繁忙避免请求堆积
         self.gui_lock_timeout = 30
 
@@ -140,6 +142,65 @@ class FlaskApp:
                     diagnostic_logger.info("GUI释放锁: 接口=%s, 线程=%s, 持有时长=%.3fs", func.__name__, thread_id, time.monotonic() - acquired_at)
             return wrapper
 
+        def with_gui_ticket(operation):
+            def decorate(func):
+                @functools.wraps(func)
+                def wrapper():
+                    ticket = request.args.get('trade_window_ticket')
+                    if ticket is None:
+                        return func()
+                    if request.method != 'GET' or (operation == 'F12' and request.args.get('key') != 'F12'):
+                        return jsonify({"status": "error", "message": "窗口请求与凭证不匹配"}), 409
+
+                    app_path = self.controller.model.get_trading_app()
+                    entry = self.gui_request_tickets.claim(ticket, operation, app_path)
+                    if entry is None:
+                        return jsonify({"status": "error", "message": "窗口请求凭证无效或已使用"}), 409
+
+                    f12_launch = False
+                    try:
+                        opening = operation == 'F12' and not self.window_service.is_process_running(app_path)
+                        response = make_response(func())
+                        data = response.get_json()
+                        f12_launch = opening and response.status_code == 200 and data.get("status") == "success"
+                        data["trade_window_ticket"] = ticket
+                        return jsonify(data), response.status_code, {"Cache-Control": "no-store"}
+                    finally:
+                        self.gui_request_tickets.finish(entry, f12_launch)
+                return wrapper
+            return decorate
+
+        @self.app.route('/trade_window_ticket', methods=['GET'])
+        def reserve_trade_window_ticket():
+            operation = request.args.get('operation')
+            if request.method != 'GET' or operation not in OPERATIONS:
+                return jsonify({"status": "error", "message": "窗口操作不支持自动恢复"}), 400
+            app_path = self.controller.model.get_trading_app()
+            ticket = self.gui_request_tickets.reserve(operation, app_path)
+            if ticket is None:
+                return jsonify({"status": "busy", "message": "暂无法签发窗口请求凭证"}), 429
+            return jsonify({"protocol": PROTOCOL, "operation": operation, "ticket": ticket}), 200, {
+                "Cache-Control": "no-store"
+            }
+
+        @self.app.route('/trade_window_status', methods=['GET'])
+        def get_trade_window_status():
+            operation = request.args.get('operation')
+            ticket = request.args.get('ticket')
+            result = {"protocol": PROTOCOL, "operation": operation, "ticket": ticket, "state": "busy", "clear": False}
+            # 查询状态不会排队等旧动作，也不会激活或关闭任何窗口。
+            if self.gui_lock.acquire(blocking=False):
+                try:
+                    app_path = self.controller.model.get_trading_app()
+                    result["state"] = self.gui_request_tickets.state(ticket, operation, app_path)
+                    if result["state"] in ("finished", "expired"):
+                        result["clear"] = self.window_service.trade_window_is_clear(app_path)
+                except Exception:
+                    logging.getLogger('FileLogger').exception("无法核验券商委托窗口状态")
+                finally:
+                    self.gui_lock.release()
+            return jsonify(result), 200, {"Cache-Control": "no-store"}
+
         # 基础健康检查
         @self.app.route('/health', methods=['GET'])
         def health_check():
@@ -148,6 +209,7 @@ class FlaskApp:
         # 获取资金余额
         @self.app.route('/balance', methods=['GET'])
         @with_gui_lock
+        @with_gui_ticket('balance')
         def get_balance():
             try:
                 # 调用controller获取资金余额
@@ -166,6 +228,7 @@ class FlaskApp:
         # 获取持仓信息
         @self.app.route('/position', methods=['GET'])
         @with_gui_lock
+        @with_gui_ticket('position')
         def get_position():
             try:
                 # 调用controller获取持仓信息
@@ -272,6 +335,7 @@ class FlaskApp:
         # send_key
         @self.app.route('/send_key', methods=['GET'])
         @with_gui_lock
+        @with_gui_ticket('F12')
         def send_key():
             # 从url上获取参数，key
             key = request.args.get('key')

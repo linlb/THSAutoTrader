@@ -77,6 +77,32 @@ class WindowService:
                 continue
         return False
 
+    def trade_window_is_clear(self, app_path):
+        """只读确认已配置的券商进程有唯一可用的主窗口，且没有可见的同进程弹窗。"""
+        if not app_path:
+            return False
+        expected_path = os.path.normcase(os.path.abspath(app_path))
+        visible = []
+
+        def collect(hwnd, _):
+            if win32gui.IsWindowVisible(hwnd):
+                _, pid = win32process.GetWindowThreadProcessId(hwnd)
+                visible.append((hwnd, pid, win32gui.GetWindowText(hwnd)))
+            return True
+
+        win32gui.EnumWindows(collect, None)
+        main = [
+            (hwnd, pid) for hwnd, pid, title in visible
+            if title == "网上股票交易系统5.0"
+            and os.path.normcase(os.path.abspath(psutil.Process(pid).exe())) == expected_path
+        ]
+        if len(main) != 1:
+            return False
+        hwnd, pid = main[0]
+        return bool(win32gui.IsWindowEnabled(hwnd)) and not any(
+            other != hwnd and owner_pid == pid for other, owner_pid, _ in visible
+        )
+
     def activate_window(self, app_path):
         """
         激活指定应用程序窗口
