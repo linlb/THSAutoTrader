@@ -12,6 +12,9 @@ from pywinauto import Desktop
 from pywinauto.clipboard import GetData
 from config.key_config import KEY_MAP
 
+ORDER_CONFIRM_WINDOW = {'class_name': '#32770', 'title': ''}
+
+
 class WindowService:
     def __init__(self):
         self.logger = Logger()
@@ -99,9 +102,12 @@ class WindowService:
         if len(main) != 1:
             return False
         hwnd, pid = main[0]
-        return bool(win32gui.IsWindowEnabled(hwnd)) and not any(
+        if not win32gui.IsWindowEnabled(hwnd) or any(
             other != hwnd and owner_pid == pid for other, owner_pid, _ in visible
-        )
+        ):
+            return False
+        # 确认接口匹配整个桌面。其他进程有可匹配弹窗时同样不能交还窗口。
+        return not Desktop(backend='uia').windows(**ORDER_CONFIRM_WINDOW)
 
     def activate_window(self, app_path):
         """

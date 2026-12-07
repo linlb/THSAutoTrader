@@ -432,10 +432,10 @@ http://localhost:5000/check_trading_app
 #### 核验超时的账户窗口请求
 
 - `GET /trade_window_ticket?operation=balance` 返回 `{"protocol":"gui-ticket-v1","operation":"balance","ticket":"<ticket>"}`。凭证在当前桥接进程内有效，30 秒内只能认领一次。支持 `balance`、`position`、`F12`。
-- 在原接口请求中附加 `trade_window_ticket=<ticket>`，例如 `GET /balance?trade_window_ticket=<ticket>` 或 `GET /send_key?key=F12&trade_window_ticket=<ticket>`。完成回包带同名字段。
+- 在原接口请求中附加 `trade_window_ticket=<ticket>`，例如 `GET /balance?trade_window_ticket=<ticket>` 或 `GET /send_key?key=F12&trade_window_ticket=<ticket>`。完成回包带同名字段。只有同时返回 `trade_window_clear: true` 时，才可直接交还窗口。
 - `GET /trade_window_status?operation=balance&ticket=<ticket>` 只读查询，在同一 GUI 锁下核验原请求和券商窗口。例如 `{"protocol":"gui-ticket-v1","operation":"balance","ticket":"<ticket>","state":"finished","clear":true}`。只有原请求已结束或未执行即过期，且 `clear=true` 时才能恢复。F12 已执行时，还需看到唤起后的券商主窗口。
 
-状态为 `busy`、`pending`、`unknown`，或有残留弹窗时继续保护。桥接重启、券商配置变化、无凭证的旧保护标记和委托类操作均交人工核查。
+状态为 `busy`、`pending`、`unknown`，或有残留弹窗时继续保护。页面持续查证时会延长已知结果的保留时间。凭证的 30 秒执行截止和单次使用限制照常生效。桥接重启、券商配置变化、无凭证的旧保护标记和委托类操作均交人工核查。
 
 #### 获取当前页面接口
 

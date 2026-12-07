@@ -6,7 +6,7 @@ import logging
 from src.util.logger import Logger
 import time
 import pyautogui
-from src.service.window_service import WindowService
+from src.service.window_service import ORDER_CONFIRM_WINDOW, WindowService
 from src.service.proxy_service import ProxyService
 from src.service.gui_request_tickets import GuiRequestTickets, OPERATIONS, PROTOCOL
 
@@ -142,6 +142,13 @@ class FlaskApp:
                     diagnostic_logger.info("GUI释放锁: 接口=%s, 线程=%s, 持有时长=%.3fs", func.__name__, thread_id, time.monotonic() - acquired_at)
             return wrapper
 
+        def trade_window_is_clear(app_path):
+            try:
+                return self.window_service.trade_window_is_clear(app_path)
+            except Exception:
+                logging.getLogger('FileLogger').exception("无法核验券商委托窗口状态")
+                return False
+
         def with_gui_ticket(operation):
             def decorate(func):
                 @functools.wraps(func)
@@ -164,6 +171,7 @@ class FlaskApp:
                         data = response.get_json()
                         f12_launch = opening and response.status_code == 200 and data.get("status") == "success"
                         data["trade_window_ticket"] = ticket
+                        data["trade_window_clear"] = trade_window_is_clear(app_path)
                         return jsonify(data), response.status_code, {"Cache-Control": "no-store"}
                     finally:
                         self.gui_request_tickets.finish(entry, f12_launch)
@@ -194,7 +202,7 @@ class FlaskApp:
                     app_path = self.controller.model.get_trading_app()
                     result["state"] = self.gui_request_tickets.state(ticket, operation, app_path)
                     if result["state"] in ("finished", "expired"):
-                        result["clear"] = self.window_service.trade_window_is_clear(app_path)
+                        result["clear"] = trade_window_is_clear(app_path)
                 except Exception:
                     logging.getLogger('FileLogger').exception("无法核验券商委托窗口状态")
                 finally:
@@ -468,7 +476,7 @@ class FlaskApp:
                         return jsonify({"status": "error", "message": "position参数必须为数字"}), 400
 
                 # 1. 选中下单确认弹窗
-                window = self.window_service.get_target_window({'class_name': '#32770', 'title':''})
+                window = self.window_service.get_target_window(ORDER_CONFIRM_WINDOW)
                 if window is None:
                     return jsonify({"status": "error", "message": "未找到下单确认弹窗"}), 500
 
