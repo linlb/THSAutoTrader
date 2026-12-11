@@ -5,6 +5,12 @@ from src.service.captcha_service import CaptchaService
 from src.models.app_model import AppModel
 from src.util.table_parser import parse_tabular_data
 
+POSITION_QUANTITY_HEADERS = (
+    ('实际数量', '可用余额'),
+    ('实际数量', '可用股份'),
+    ('股票余额', '可用余额'),
+)
+
 class PositionService:
     def __init__(self, captcha_service=None):
         self.window_service = WindowService()
@@ -47,13 +53,28 @@ class PositionService:
         # 点击内容区域
         self.window_service.click_element(window_result, 1047)
         
+        source_pid = window_result.process_id()
+        previous_sequence = self.window_service.get_clipboard_sequence_number()
         self.window_service.send_key('{CTRL+C}')
-        image_result = self.window_service.find_element_in_window(window_result, 2405)
-        if image_result is not None:
-            self.captcha_service.handle_copy_captcha(image_result)
-        data = self._get_clipboard_data()
-        self.logger.add_log(f"持仓数据: {data}")
-        return data
+        deadline = time.monotonic() + 3
+        captcha_handled = False
+        while time.monotonic() < deadline:
+            if not captcha_handled:
+                image_result = self.window_service.find_element_in_window(window_result, 2405)
+                if image_result is not None and image_result.is_visible():
+                    self.captcha_service.handle_copy_captcha(image_result)
+                    captcha_handled = True
+                    deadline = time.monotonic() + 3
+            data = self.window_service.get_fresh_clipboard_text(previous_sequence, source_pid)
+            if data is not None:
+                positions = parse_tabular_data(
+                    data, required_headers=('证券代码',), required_header_sets=POSITION_QUANTITY_HEADERS,
+                )
+                self.logger.add_log(f"已复制当前持仓表，数据行数: {len(positions)}")
+                return positions
+            time.sleep(0.1)
+
+        raise RuntimeError("未取得本次复制的持仓表")
 
     def _get_clipboard_data(self):
         """获取剪切板数据"""

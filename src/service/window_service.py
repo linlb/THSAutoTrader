@@ -328,6 +328,28 @@ class WindowService:
         finally:
             win32clipboard.CloseClipboard()
 
+    def get_clipboard_sequence_number(self):
+        return win32clipboard.GetClipboardSequenceNumber()
+
+    def get_fresh_clipboard_text(self, previous_sequence, source_pid):
+        """读取指定进程在复制请求后写入的文本。尚未就绪时返回 None。"""
+        try:
+            win32clipboard.OpenClipboard()
+            try:
+                sequence = self.get_clipboard_sequence_number()
+                # 读取前检查序号，避免触发旧剪贴板的延迟渲染后误判为新副本。
+                if not sequence or sequence == previous_sequence:
+                    return None
+                owner = win32clipboard.GetClipboardOwner()
+                if not owner or win32process.GetWindowThreadProcessId(owner)[1] != source_pid:
+                    return None
+                return win32clipboard.GetClipboardData(win32con.CF_UNICODETEXT)
+            finally:
+                win32clipboard.CloseClipboard()
+        except win32api.error:
+            # 交易端可能还在写入，或目前没有可读取的文本格式。
+            return None
+
     def get_clipboard(self, retries=3, delay=0.1):
         """
         获取剪切板里的数据

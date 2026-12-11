@@ -170,10 +170,13 @@ class FlaskApp:
             try:
                 # 调用controller获取持仓信息
                 position = self.controller.get_position()
-                return jsonify({
+                payload = {
                     "status": "success",
                     "data": position
-                })
+                }
+                if position == []:
+                    payload["snapshotComplete"] = True
+                return jsonify(payload)
             except Exception as e:
                 self.logger.add_log(f"获取持仓失败: {str(e)}")
                 return jsonify({
